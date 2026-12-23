@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "acdc-phase-context"
+version = "0.1.0"
+description = "Experimental phase-context 2D+t cardiac MRI segmentation for ACDC"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.1", "numpy>=1.24", "nibabel>=5.1", "PyYAML>=6.0", "tqdm>=4.66"]
+
+[project.scripts]
+acdc = "acdc.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+

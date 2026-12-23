@@ -1,0 +1,14 @@
+seed: 42
+validation_fraction: 0.2
+frame_index_base: 1
+num_classes: 4
+epochs: 100
+batch_size: 16
+learning_rate: 0.0003
+weight_decay: 0.00001
+num_workers: 4
+base_channels: 32
+amp: true
+device: auto
+max_slices_per_volume: 0
+augment: true
