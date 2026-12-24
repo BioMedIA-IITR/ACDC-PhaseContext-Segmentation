@@ -31,9 +31,9 @@ def _dice_numpy(prediction: np.ndarray, target: np.ndarray, class_id: int) -> fl
 
 
 def evaluate_predictions(data_root: Path, predictions_dir: Path, split: str,
-                         output_dir: Path) -> dict:
+                         output_dir: Path, patients: list[str] | None = None) -> dict:
     """Calculate voxel-space Dice against labelsTr or labelsTs for each ED/ES volume."""
-    records = discover_phase_pairs(data_root, split, require_labels=True)
+    records = discover_phase_pairs(data_root, split, patients=patients, require_labels=True)
     rows = []
     for record in records:
         pred_path = Path(predictions_dir) / split / f"{record['patient']}_{record['phase']}_pred.nii.gz"

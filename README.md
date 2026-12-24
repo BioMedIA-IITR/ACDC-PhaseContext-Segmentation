@@ -82,6 +82,58 @@ work/pcpf_run/
 
 `history.json` reports aggregate RV, MYO, and LV Dice over validation batches, not per-patient or per-phase results.
 
+## Five-fold cross-validation
+
+Generate a reusable JSON split file from the patient IDs in `imagesTr/`:
+
+```bash
+acdc make-cv-splits \
+  --data-root /path/to/ACDC_Dataset \
+  --output-file work/acdc_cv_splits.json \
+  --folds 5 \
+  --seed 42
+```
+
+The JSON stores `train_patients` and `validation_patients` for every fold. Splits are made by patient ID, never by individual image: when `patient001` is assigned to a fold, both `patient001_ED.nii.gz` and `patient001_ES.nii.gz` go to that same partition. The loader uses both phases as paired model inputs for each target phase. The generated folds are deterministic and approximately equal in size; they are not stratified by pathology group.
+
+Train all five folds using the same split file and a separate output directory per fold:
+
+```bash
+for fold in 1 2 3 4 5; do
+  acdc train \
+    --data-root /path/to/ACDC_Dataset \
+    --output-dir "work/cv/fold_${fold}" \
+    --config configs/acdc.yaml \
+    --split-json work/acdc_cv_splits.json \
+    --fold "$fold"
+done
+```
+
+You can supply your own JSON file with the same schema. It must list all training patient IDs and, for every fold, contain complementary `train_patients` and `validation_patients` lists. Each patient must be in the validation list exactly once across the folds. The program checks these constraints before training, and the dataset loader includes both ED and ES volumes for every selected patient automatically.
+
+Generate out-of-fold validation predictions and Dice reports for each fold:
+
+```bash
+for fold in 1 2 3 4 5; do
+  acdc predict \
+    --data-root /path/to/ACDC_Dataset \
+    --checkpoint "work/cv/fold_${fold}/best.pt" \
+    --split training \
+    --partition validation \
+    --output-dir "work/cv/fold_${fold}/predictions"
+
+  acdc evaluate \
+    --data-root /path/to/ACDC_Dataset \
+    --predictions-dir "work/cv/fold_${fold}/predictions" \
+    --split training \
+    --split-json work/acdc_cv_splits.json \
+    --fold "$fold" \
+    --output-dir "work/cv/fold_${fold}/metrics"
+done
+```
+
+Each fold gets its own `best.pt`, `history.json`, `split.json`, prediction volumes, per-volume CSV, and summary JSON. Report fold-wise scores and aggregate them across the five held-out patient groups. Keep the official `imagesTs/` and `labelsTs/` out of cross-validation and use them only for the final evaluation.
+
 ### Main config options
 
 Edit `configs/acdc.yaml` before a run as needed:

@@ -15,9 +15,14 @@ def _slice_stack(volume: np.ndarray, z: int) -> np.ndarray:
     return np.stack([volume[:, :, min(max(z + dz, 0), depth - 1)] for dz in (-1, 0, 1)])
 
 
-def predict(data_root: Path, checkpoint: Path, split: str, output_dir: Path, device_name="auto"):
+def predict(data_root: Path, checkpoint: Path, split: str, output_dir: Path,
+            device_name="auto", partition: str = "all"):
     if split not in {"training", "testing"}:
         raise ValueError("split must be training or testing")
+    if partition not in {"all", "train", "validation"}:
+        raise ValueError("partition must be all, train, or validation")
+    if split == "testing" and partition != "all":
+        raise ValueError("train/validation partition selection only applies to split=training")
     state = torch.load(checkpoint, map_location="cpu", weights_only=False)
     cfg = state["config"]
     device = torch.device("cuda" if device_name == "auto" and torch.cuda.is_available()
@@ -29,7 +34,14 @@ def predict(data_root: Path, checkpoint: Path, split: str, output_dir: Path, dev
     out_root = output_dir / split
     out_root.mkdir(parents=True, exist_ok=True)
 
-    for record in discover_phase_pairs(data_root, split):
+    patients = None
+    if split == "training" and partition == "train":
+        patients = state.get("train_patients")
+    elif split == "training" and partition == "validation":
+        patients = state.get("validation_patients")
+    if split == "training" and partition != "all" and patients is None:
+        raise ValueError("Checkpoint does not contain patient split metadata")
+    for record in discover_phase_pairs(data_root, split, patients=patients):
         image, reference = load_volume_cached(str(record["image"]))
         paired, _ = load_volume_cached(str(record["paired_image"]))
         if image.ndim != 3 or paired.shape != image.shape:

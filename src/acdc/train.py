@@ -9,19 +9,27 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from .data import ACDCSliceDataset, split_patients
+from .data import ACDCSliceDataset, load_fold_split, split_patients
 from .losses import DiceCrossEntropy
 from .metrics import dice_per_class
 from .model import PCPFNet
 
 
-def train(data_root: Path, output_dir: Path, config: dict):
+def train(data_root: Path, output_dir: Path, config: dict,
+          split_json: Path | None = None, fold: int | None = None):
     seed = int(config.get("seed", 42))
     random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
     if torch.cuda.is_available(): torch.cuda.manual_seed_all(seed)
     device = torch.device("cuda" if config.get("device", "auto") == "auto" and torch.cuda.is_available()
                           else config.get("device", "cpu") if config.get("device", "auto") != "auto" else "cpu")
-    train_ids, val_ids = split_patients(data_root, float(config.get("validation_fraction", .2)), seed)
+    if split_json is not None:
+        if fold is None:
+            raise ValueError("Provide --fold when using --split-json")
+        train_ids, val_ids = load_fold_split(data_root, split_json, fold)
+    else:
+        if fold is not None:
+            raise ValueError("--fold requires --split-json; use acdc make-cv-splits first")
+        train_ids, val_ids = split_patients(data_root, float(config.get("validation_fraction", .2)), seed)
     common = dict(max_slices_per_volume=int(config.get("max_slices_per_volume", 0)))
     train_ds = ACDCSliceDataset(data_root, train_ids, augment=bool(config.get("augment", True)), **common)
     val_ds = ACDCSliceDataset(data_root, val_ids, augment=False, **common)
@@ -57,7 +65,8 @@ def train(data_root: Path, output_dir: Path, config: dict):
         history.append(row); print(json.dumps(row)); scheduler.step()
         state = {"model": model.state_dict(), "config": config, "epoch": epoch,
                  "validation_dice": score, "train_patients": train_ids, "validation_patients": val_ids,
-                 "class_names": ["background", "RV", "MYO", "LV"]}
+                 "class_names": ["background", "RV", "MYO", "LV"], "fold": fold,
+                 "split_json": str(split_json) if split_json is not None else None}
         torch.save(state, output_dir / "last.pt")
         if score > best:
             best = score; torch.save(state, output_dir / "best.pt")
