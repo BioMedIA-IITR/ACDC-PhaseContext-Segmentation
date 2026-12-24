@@ -7,13 +7,14 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from .io import find_phase_files, load_volume_cached, load_normalized_cine_frame, read_info, robust_normalize
+from .io import discover_phase_pairs, load_volume_cached, robust_normalize
 
 
 def split_patients(data_root: Path, fraction: float, seed: int):
-    patients = sorted(p.name for p in (data_root / "training").glob("patient[0-9][0-9][0-9]") if p.is_dir())
+    records = discover_phase_pairs(data_root, "training", require_labels=True)
+    patients = sorted({r["patient"] for r in records})
     if len(patients) < 2:
-        raise ValueError("Need at least two training patients for a patient-level validation split")
+        raise ValueError("Need at least two patients for a patient-level validation split")
     rng = random.Random(seed)
     rng.shuffle(patients)
     n_val = min(len(patients) - 1, max(1, round(len(patients) * fraction)))
@@ -21,31 +22,25 @@ def split_patients(data_root: Path, fraction: float, seed: int):
 
 
 class ACDCSliceDataset(Dataset):
-    """2D slices with adjacent Z and cine-time context; labels exist at ED/ES only."""
+    """2D slices with paired ED/ES cross-phase context from the flat dataset."""
     def __init__(self, data_root: Path, patients: list[str], augment: bool = False,
-                 frame_index_base: int = 1, max_slices_per_volume: int = 0):
-        self.data_root, self.augment = Path(data_root), augment
-        self.frame_index_base = frame_index_base
-        self.records, self.samples = [], []
-        for pid in patients:
-            patient_dir = self.data_root / "training" / pid
-            info = read_info(patient_dir / "Info.cfg")
-            for record in find_phase_files(patient_dir, info, frame_index_base):
-                image, _ = load_volume_cached(str(record["image"]))
-                label, _ = load_volume_cached(str(record["label"]))
-                if image.ndim != 3 or label.ndim != 3 or image.shape != label.shape:
-                    raise ValueError(f"{pid} {record['phase']}: image/label must be matching 3D volumes")
-                if not np.isin(np.unique(label), [0, 1, 2, 3]).all():
-                    raise ValueError(f"{pid}: expected labels in {{0,1,2,3}}")
-                record["shape"] = image.shape
-                record["phase_index"] = 0 if record["phase"] == "ED" else 1
-                record["cine_frame_count"] = int(info.get("NbFrame", 0))
-                rec_i = len(self.records)
-                self.records.append(record)
-                slices = list(range(image.shape[2]))
-                if max_slices_per_volume > 0 and len(slices) > max_slices_per_volume:
-                    slices = np.linspace(0, len(slices)-1, max_slices_per_volume).round().astype(int).tolist()
-                self.samples.extend((rec_i, z) for z in slices)
+                 max_slices_per_volume: int = 0):
+        self.augment = augment
+        self.records = discover_phase_pairs(data_root, "training", patients, require_labels=True)
+        self.samples = []
+        for rec_i, record in enumerate(self.records):
+            image, _ = load_volume_cached(str(record["image"]))
+            paired, _ = load_volume_cached(str(record["paired_image"]))
+            label, _ = load_volume_cached(str(record["label"]))
+            if image.ndim != 3 or paired.shape != image.shape or label.shape != image.shape:
+                raise ValueError(f"{record['patient']} {record['phase']}: ED, ES, and label shapes must match and be 3D")
+            if not np.isin(np.unique(label), [0, 1, 2, 3]).all():
+                raise ValueError(f"{record['patient']}: expected labels in {{0,1,2,3}}")
+            depth = image.shape[2]
+            slices = list(range(depth))
+            if max_slices_per_volume > 0 and len(slices) > max_slices_per_volume:
+                slices = np.linspace(0, len(slices) - 1, max_slices_per_volume).round().astype(int).tolist()
+            self.samples.extend((rec_i, z) for z in slices)
 
     def __len__(self):
         return len(self.samples)
@@ -54,20 +49,13 @@ class ACDCSliceDataset(Dataset):
         record_i, z = self.samples[index]
         rec = self.records[record_i]
         image, _ = load_volume_cached(str(rec["image"]))
+        paired, _ = load_volume_cached(str(rec["paired_image"]))
         label, _ = load_volume_cached(str(rec["label"]))
-        image = robust_normalize(image)
-        h, w, depth = image.shape
-        z_stack = np.stack([image[:, :, min(max(z + dz, 0), depth - 1)] for dz in (-1, 0, 1)])
-        prev, nxt = image[:, :, z], image[:, :, z]
-        if rec["cine"].is_file():
-            t = rec["cine_frame_count"]
-            if t:
-                idx = rec["frame"] - self.frame_index_base
-                if not 0 <= idx < t:
-                    raise ValueError(f"{rec['patient']}: Info.cfg frame {rec['frame']} maps outside cine T={t}; check frame_index_base")
-                prev = load_normalized_cine_frame(str(rec["cine"]), (idx - 1) % t)[:, :, z]
-                nxt = load_normalized_cine_frame(str(rec["cine"]), (idx + 1) % t)[:, :, z]
-        x = np.concatenate((z_stack, prev[None], nxt[None]), axis=0)
+        image, paired = robust_normalize(image), robust_normalize(paired)
+        depth = image.shape[2]
+        target_stack = np.stack([image[:, :, min(max(z + dz, 0), depth - 1)] for dz in (-1, 0, 1)])
+        paired_stack = np.stack([paired[:, :, min(max(z + dz, 0), depth - 1)] for dz in (-1, 0, 1)])
+        x = np.concatenate((target_stack, paired_stack), axis=0)
         y = label[:, :, z].astype(np.int64)
         if self.augment:
             if np.random.rand() < 0.5:

@@ -24,9 +24,9 @@ def main():
     if args.command == "prepare":
         records = validate_training_root(args.data_root)
         args.output_dir.mkdir(parents=True, exist_ok=True)
-        manifest = [{k: (str(v) if isinstance(v, Path) else v) for k, v in r.items() if k != "cine"} for r in records]
+        manifest = [{k: (str(v) if isinstance(v, Path) else v) for k, v in r.items()} for r in records]
         (args.output_dir / "training_manifest.json").write_text(json.dumps(manifest, indent=2))
-        print(f"validated {len(records)} labeled phase volumes; wrote {args.output_dir / 'training_manifest.json'}")
+        print(f"validated {len(records)} labeled ED/ES volumes; wrote {args.output_dir / 'training_manifest.json'}")
     elif args.command == "train":
         config = yaml.safe_load(args.config.read_text()) or {}
         train(args.data_root, args.output_dir, config)

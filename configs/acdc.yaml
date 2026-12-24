@@ -1,6 +1,5 @@
 seed: 42
 validation_fraction: 0.2
-frame_index_base: 1
 num_classes: 4
 epochs: 100
 batch_size: 16

@@ -31,35 +31,35 @@ class PhaseContextBlock(nn.Module):
 
 
 class CrossGatedFusion(nn.Module):
-    """Spatially adaptive, asymmetric fusion of spatial and temporal features."""
+    """Spatially adaptive, asymmetric fusion of target and paired-phase features."""
     def __init__(self, channels: int):
         super().__init__()
         self.gate = nn.Sequential(nn.Conv2d(2 * channels, channels, 1), nn.Sigmoid())
         self.refine = ConvBlock(channels, channels)
 
-    def forward(self, spatial, temporal):
-        gate = self.gate(torch.cat((spatial, temporal), dim=1))
-        return self.refine(spatial + gate * temporal)
+    def forward(self, spatial, paired_phase):
+        gate = self.gate(torch.cat((spatial, paired_phase), dim=1))
+        return self.refine(spatial + gate * paired_phase)
 
 
-class PCSUNet(nn.Module):
-    """Phase-Conditioned Temporal Fusion Transformer U-Net.
+class PCPFNet(nn.Module):
+    """Phase-Conditioned Cross-Phase Fusion Transformer U-Net.
 
     A spatial stream encodes the target phase and neighboring Z slices. A
-    temporal stream encodes cine frames immediately before/after the target.
-    Cross-gated fusion at each scale lets the network suppress misleading
-    motion context; a global transformer bottleneck models long-range XY
-    relationships. The architecture is a research proposal, not a validated
-    state-of-the-art claim.
+    cross-phase stream encodes the corresponding slices from the other phase
+    (ED context for ES or ES context for ED). Cross-gated fusion at each scale
+    lets the network suppress misleading phase context; a global transformer
+    bottleneck models long-range XY relationships. The architecture is a
+    research proposal, not a validated state-of-the-art claim.
     """
-    def __init__(self, in_channels: int = 5, num_classes: int = 4, base_channels: int = 32):
+    def __init__(self, in_channels: int = 6, num_classes: int = 4, base_channels: int = 32):
         super().__init__()
         c = base_channels
-        if in_channels != 5:
-            raise ValueError("PCSU-Net expects 3 spatial and 2 temporal channels (in_channels=5)")
-        self.spatial1, self.temporal1 = ConvBlock(3, c), ConvBlock(2, c)
-        self.spatial2, self.temporal2 = ConvBlock(c, 2*c), ConvBlock(c, 2*c)
-        self.spatial3, self.temporal3 = ConvBlock(2*c, 4*c), ConvBlock(2*c, 4*c)
+        if in_channels != 6:
+            raise ValueError("PCPF-Net expects 3 target-phase and 3 opposite-phase channels (in_channels=6)")
+        self.spatial1, self.cross_phase1 = ConvBlock(3, c), ConvBlock(3, c)
+        self.spatial2, self.cross_phase2 = ConvBlock(c, 2*c), ConvBlock(c, 2*c)
+        self.spatial3, self.cross_phase3 = ConvBlock(2*c, 4*c), ConvBlock(2*c, 4*c)
         self.fuse1, self.fuse2, self.fuse3 = CrossGatedFusion(c), CrossGatedFusion(2*c), CrossGatedFusion(4*c)
         self.phase1, self.phase2, self.phase3 = PhaseContextBlock(c), PhaseContextBlock(2*c), PhaseContextBlock(4*c)
         self.pool = nn.MaxPool2d(2)
@@ -81,12 +81,12 @@ class PCSUNet(nn.Module):
         return torch.cat((up, skip), dim=1)
 
     def forward(self, x, phase):
-        spatial, temporal = self.spatial1(x[:, :3]), self.temporal1(x[:, 3:])
-        a = self.phase1(self.fuse1(spatial, temporal), phase)
-        spatial = self.spatial2(self.pool(a)); temporal = self.temporal2(self.pool(temporal))
-        b = self.phase2(self.fuse2(spatial, temporal), phase)
-        spatial = self.spatial3(self.pool(b)); temporal = self.temporal3(self.pool(temporal))
-        c = self.phase3(self.fuse3(spatial, temporal), phase)
+        spatial, cross_phase = self.spatial1(x[:, :3]), self.cross_phase1(x[:, 3:])
+        a = self.phase1(self.fuse1(spatial, cross_phase), phase)
+        spatial = self.spatial2(self.pool(a)); cross_phase = self.cross_phase2(self.pool(cross_phase))
+        b = self.phase2(self.fuse2(spatial, cross_phase), phase)
+        spatial = self.spatial3(self.pool(b)); cross_phase = self.cross_phase3(self.pool(cross_phase))
+        c = self.phase3(self.fuse3(spatial, cross_phase), phase)
         d = self.phase4(self.bottleneck(self.pool(c)), phase)
         batch, channels, height, width = d.shape
         tokens = d.flatten(2).transpose(1, 2)
