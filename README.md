@@ -4,6 +4,16 @@ PyTorch research code for segmenting the right ventricle (RV), myocardium (MYO),
 
 This project supports the flat `imagesTr` / `imagesTs` / `labelsTr` / `labelsTs` layout below. It does not require `Info.cfg` or 4D cine files. Since only ED and ES volumes are used, the model uses cross-phase context rather than preceding/following cine-frame context. This is an experimental research architecture; this repository does not establish novelty, state-of-the-art performance, or clinical validity.
 
+Training splits use the pathology mapping supplied for the training patient IDs:
+
+| Patient IDs | Group |
+| --- | --- |
+| `patient001`–`patient020` | DCM |
+| `patient021`–`patient040` | HCM |
+| `patient041`–`patient060` | MINF |
+| `patient061`–`patient080` | NOR |
+| `patient081`–`patient100` | RV |
+
 ## Dataset layout
 
 ```text
@@ -68,7 +78,7 @@ acdc train \
   --config configs/acdc.yaml
 ```
 
-The default config uses seed 42, 100 epochs, batch size 16, AdamW, Dice plus cross-entropy loss, and CUDA when available. It reserves 20% of the `imagesTr/` patients for validation using a deterministic patient-level split. ED and ES volumes from one patient stay in the same split. `imagesTs/` and `labelsTs/` are not read during training or checkpoint selection. This one holdout is a starting point; publication work should use patient-level cross-validation for model selection.
+The default config uses seed 42, 100 epochs, batch size 16, AdamW, Dice plus cross-entropy loss, and CUDA when available. It reserves 20% of the `imagesTr/` patients from each pathology group for validation using a deterministic patient-level split. With 20 patients in each group, this gives 4 validation and 16 training patients per group. ED and ES volumes from one patient stay in the same split. `imagesTs/` and `labelsTs/` are not read during training or checkpoint selection. This one holdout is a starting point; publication work should use patient-level cross-validation for model selection.
 
 Training writes:
 
@@ -94,7 +104,7 @@ acdc make-cv-splits \
   --seed 42
 ```
 
-The JSON stores `train_patients` and `validation_patients` for every fold. Splits are made by patient ID, never by individual image: when `patient001` is assigned to a fold, both `patient001_ED.nii.gz` and `patient001_ES.nii.gz` go to that same partition. The loader uses both phases as paired model inputs for each target phase. The generated folds are deterministic and approximately equal in size; they are not stratified by pathology group.
+The JSON stores `train_patients`, `validation_patients`, and group counts for every fold. Splits are stratified by the patient ID ranges above and made by patient ID, never by individual image. With the ACDC 100-patient training set and five folds, each validation fold contains 4 patients per group and each training partition contains 16 per group. When `patient001` is assigned to a fold, both `patient001_ED.nii.gz` and `patient001_ES.nii.gz` go to that same partition. The loader uses both phases as paired model inputs for each target phase.
 
 Train all five folds using the same split file and a separate output directory per fold:
 
@@ -109,7 +119,7 @@ for fold in 1 2 3 4 5; do
 done
 ```
 
-You can supply your own JSON file with the same schema. It must list all training patient IDs and, for every fold, contain complementary `train_patients` and `validation_patients` lists. Each patient must be in the validation list exactly once across the folds. The program checks these constraints before training, and the dataset loader includes both ED and ES volumes for every selected patient automatically.
+You can supply your own JSON file with the same schema. It must list all training patient IDs and, for every fold, contain complementary `train_patients` and `validation_patients` lists. Every patient must be in the validation list exactly once across the folds, and validation counts for each pathology group must be balanced across folds. The program checks these constraints before training, and the dataset loader includes both ED and ES volumes for every selected patient automatically. The generated JSON also records `group_by_patient`, `train_group_counts`, and `validation_group_counts` so you can inspect each split.
 
 Generate out-of-fold validation predictions and Dice reports for each fold:
 

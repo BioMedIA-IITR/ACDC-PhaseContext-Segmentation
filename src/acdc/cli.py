@@ -18,7 +18,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("prepare", help="validate labeled training files and write a manifest")
     p.add_argument("--data-root", type=Path, required=True); p.add_argument("--output-dir", type=Path, required=True)
-    t = sub.add_parser("train", help="train with a patient-level validation split")
+    t = sub.add_parser("train", help="train with pathology-stratified patient-level validation")
     t.add_argument("--data-root", type=Path, required=True); t.add_argument("--output-dir", type=Path, required=True); t.add_argument("--config", type=Path, required=True)
     t.add_argument("--split-json", type=Path, help="patient-grouped fold JSON created by make-cv-splits")
     t.add_argument("--fold", type=int, help="1-based fold number; required with --split-json")
@@ -26,7 +26,7 @@ def main():
     q.add_argument("--data-root", type=Path, required=True); q.add_argument("--checkpoint", type=Path, required=True); q.add_argument("--split", choices=["training", "testing"], required=True); q.add_argument("--output-dir", type=Path, required=True); q.add_argument("--device", default="auto"); q.add_argument("--partition", choices=["all", "train", "validation"], default="all", help="patient subset from the checkpoint; only applies to split=training")
     e = sub.add_parser("evaluate", help="calculate per-volume Dice against a labeled split")
     e.add_argument("--data-root", type=Path, required=True); e.add_argument("--predictions-dir", type=Path, required=True); e.add_argument("--split", choices=["training", "testing"], required=True); e.add_argument("--output-dir", type=Path, required=True); e.add_argument("--split-json", type=Path, help="optional patient-grouped CV JSON"); e.add_argument("--fold", type=int, help="1-based fold; required with --split-json and split=training")
-    s = sub.add_parser("make-cv-splits", help="create patient-grouped cross-validation JSON")
+    s = sub.add_parser("make-cv-splits", help="create pathology-stratified patient-grouped cross-validation JSON")
     s.add_argument("--data-root", type=Path, required=True); s.add_argument("--output-file", type=Path, required=True); s.add_argument("--folds", type=int, default=5); s.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     if args.command == "prepare":
@@ -55,7 +55,7 @@ def main():
         payload = make_cv_splits(args.data_root, args.folds, args.seed)
         args.output_file.parent.mkdir(parents=True, exist_ok=True)
         args.output_file.write_text(json.dumps(payload, indent=2))
-        print(f"wrote {payload['n_folds']} patient-grouped folds to {args.output_file}")
+        print(f"wrote {payload['n_folds']} pathology-stratified patient-grouped folds to {args.output_file}")
 
 
 if __name__ == "__main__": main()
