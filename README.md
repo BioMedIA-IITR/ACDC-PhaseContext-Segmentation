@@ -1,8 +1,8 @@
 # ACDC Phase-Context Segmentation
 
-PyTorch research code for segmenting the right ventricle (RV), myocardium (MYO), and left ventricle (LV) from ACDC cardiac MRI at end-diastole (ED) and end-systole (ES). **PCPF-Net** (Phase-Conditioned Cross-Phase Fusion Transformer U-Net) combines neighboring short-axis slices from the target phase with the corresponding slices from the other phase. It uses separate encoders, cross-gated feature fusion, an ED/ES phase embedding, and a transformer bottleneck.
+PyTorch research code for segmenting the right ventricle (RV), myocardium (MYO), and left ventricle (LV) from ACDC cardiac MRI at end-diastole (ED) and end-systole (ES). **PCPF-Net** (Phase-Conditioned Cross-Phase Fusion Transformer U-Net) combines neighboring short-axis slices from the target phase with corresponding slices from the other phase. It uses separate encoders, cross-gated feature fusion, an ED/ES phase embedding, and a transformer bottleneck.
 
-This version is designed for the flat `imagesTr` / `imagesTs` / `labelsTr` / `labelsTs` layout below. It does not require `Info.cfg` or 4D cine files. Because only ED and ES volumes are available, the model uses cross-phase context rather than preceding/following cine-frame context. This is an experimental research architecture; the repository does not establish novelty, state-of-the-art performance, or clinical validity.
+This project supports the flat `imagesTr` / `imagesTs` / `labelsTr` / `labelsTs` layout below. It does not require `Info.cfg` or 4D cine files. Since only ED and ES volumes are used, the model uses cross-phase context rather than preceding/following cine-frame context. This is an experimental research architecture; this repository does not establish novelty, state-of-the-art performance, or clinical validity.
 
 ## Dataset layout
 
@@ -12,24 +12,27 @@ ACDC_Dataset/
 │   ├── patient001_ED.nii.gz
 │   ├── patient001_ES.nii.gz
 │   └── ...
-├── labelsTr/
-│   ├── patient001_ED.nii.gz
-│   ├── patient001_ES.nii.gz
-│   └── ...
 ├── imagesTs/
 │   ├── patient101_ED.nii.gz
 │   ├── patient101_ES.nii.gz
 │   └── ...
-└── labelsTs/                 # optional; not read by training or prediction
+├── labelsTr/
+│   ├── patient001_ED.nii.gz
+│   ├── patient001_ES.nii.gz
+│   └── ...
+└── labelsTs/
+    ├── patient101_ED.nii.gz
+    ├── patient101_ES.nii.gz
+    └── ...
 ```
 
-Each training patient must have an ED and ES image in `imagesTr/`, with matching masks of the same names in `labelsTr/`. Each prediction patient must have both ED and ES images in `imagesTs/`. Filenames must follow `patientNNN_ED.nii.gz` and `patientNNN_ES.nii.gz`. Label values are 0 background, 1 RV, 2 MYO, and 3 LV. All input and label files must be 3D NIfTI volumes with matching shapes for each patient's ED/ES pair.
+Each patient needs an ED and ES image in the appropriate image folder, with matching masks of the same names in the label folder. Filenames must follow `patientNNN_ED.nii.gz` and `patientNNN_ES.nii.gz`. The code expects `labelsTs/` for the final evaluation command; those labels are not used in training or prediction. Label values are 0 background, 1 RV, 2 MYO, and 3 LV. All image and label files must be 3D NIfTI volumes. ED and ES images and labels for a patient must have matching shapes.
 
-The code reads NIfTI arrays in nibabel `(X, Y, Z)` order and segments axial XY slices. It does not resample voxel spacing or perform orientation harmonization. Check image orientation and label alignment in your data before training.
+NIfTI arrays are read in nibabel `(X, Y, Z)` order and segmented slice-wise in XY. The code does not resample voxel spacing or harmonize orientation. Check image orientation and label alignment before training.
 
 ## Setup
 
-Requirements: Python 3.10+, PyTorch 2.1+, and the packages in `pyproject.toml`. GPU training is recommended. If using CUDA, install a PyTorch build compatible with your driver using the official PyTorch installation selector, then install this project:
+Requirements: Python 3.10+, PyTorch 2.1+, and the packages in `pyproject.toml`. GPU training is recommended. For CUDA, install a PyTorch build compatible with your driver using the official PyTorch installation selector, then install this project:
 
 ```bash
 git clone https://github.com/BioMedIA-IITR/ACDC-PhaseContext-Segmentation.git
@@ -46,7 +49,7 @@ Check PyTorch and device availability:
 python -c "import torch; print('PyTorch:', torch.__version__); print('CUDA available:', torch.cuda.is_available())"
 ```
 
-On Windows PowerShell, activate the virtual environment with `.venv\\Scripts\\Activate.ps1` instead of `source .venv/bin/activate`.
+On Windows PowerShell, activate the environment with `.venv\\Scripts\\Activate.ps1` instead of `source .venv/bin/activate`.
 
 ## Validate the dataset
 
@@ -54,7 +57,7 @@ On Windows PowerShell, activate the virtual environment with `.venv\\Scripts\\Ac
 acdc prepare --data-root /path/to/ACDC_Dataset --output-dir work/prepared
 ```
 
-This checks that training image and label files exist, that each patient has both ED and ES, that the volumes are 3D and shape matched, and that labels use values 0–3. It writes `work/prepared/training_manifest.json`. It does not copy or modify the dataset.
+This checks paired ED/ES images and labels in all four folders, 3D shapes, image/label shape agreement, and label values 0–3. It writes `work/prepared/dataset_manifest.json`. It does not copy or modify the dataset.
 
 ## Train
 
@@ -65,7 +68,7 @@ acdc train \
   --config configs/acdc.yaml
 ```
 
-By default, training uses seed 42, 100 epochs, batch size 16, AdamW, Dice plus cross-entropy loss, and CUDA when available. It reserves 20% of the `imagesTr/` patients for validation using a deterministic patient-level split; ED and ES volumes from a patient stay in the same split. The `imagesTs/` and `labelsTs/` folders are not read during training or checkpoint selection. This single holdout is a starting point, not a substitute for patient-level cross-validation in publication work.
+The default config uses seed 42, 100 epochs, batch size 16, AdamW, Dice plus cross-entropy loss, and CUDA when available. It reserves 20% of the `imagesTr/` patients for validation using a deterministic patient-level split. ED and ES volumes from one patient stay in the same split. `imagesTs/` and `labelsTs/` are not read during training or checkpoint selection. This one holdout is a starting point; publication work should use patient-level cross-validation for model selection.
 
 Training writes:
 
@@ -77,27 +80,27 @@ work/pcpf_run/
 └── split.json    # patient IDs assigned to training and validation
 ```
 
-`history.json` reports aggregate Dice for RV, MYO, and LV over validation batches. It does not report per-patient or per-phase metrics.
+`history.json` reports aggregate RV, MYO, and LV Dice over validation batches, not per-patient or per-phase results.
 
-### Config options
+### Main config options
 
 Edit `configs/acdc.yaml` before a run as needed:
 
 | Setting | Default | Meaning |
 | --- | ---: | --- |
-| `validation_fraction` | `0.2` | Fraction of training patients for validation |
+| `validation_fraction` | `0.2` | Fraction of training patients held out for validation |
 | `epochs` | `100` | Training epochs |
 | `batch_size` | `16` | Number of 2D slices per batch |
 | `base_channels` | `32` | Model width; larger values use more memory |
 | `num_workers` | `4` | DataLoader worker processes |
-| `max_slices_per_volume` | `0` | `0` uses every slice; a positive value subsamples slices per volume |
+| `max_slices_per_volume` | `0` | `0` uses all slices; positive values subsample each phase volume |
 | `augment` | `true` | Enable simple in-plane flips and transposition |
 | `amp` | `true` | Use automatic mixed precision on CUDA |
 | `device` | `auto` | `auto`, `cpu`, or a PyTorch device string such as `cuda:0` |
 
 ## Generate segmentation results
 
-Use the selected checkpoint to predict both phases for the held-out images:
+Predict both phases for the held-out image set:
 
 ```bash
 acdc predict \
@@ -107,7 +110,7 @@ acdc predict \
   --output-dir work/predictions
 ```
 
-For predictions on all training images, use `--split training`. Each prediction uses its target phase and the paired opposite-phase volume as input context. The command writes one 3D NIfTI mask for every ED and ES input, preserving that image's affine and header:
+For predictions on the training images, use `--split training`. Each output uses the target phase and the paired opposite-phase volume as model context. Prediction writes one 3D NIfTI mask per ED and ES input, preserving that input image's affine and header:
 
 ```text
 work/predictions/testing/
@@ -115,26 +118,48 @@ work/predictions/testing/
 └── patient101_ES_pred.nii.gz
 ```
 
-Output labels are 0 background, 1 RV, 2 MYO, and 3 LV. Inspect masks in a NIfTI viewer or use your evaluation software. The prediction command does not calculate test Dice, Hausdorff distance, confidence intervals, or other metrics. Although `labelsTs/` may exist, the current code intentionally does not read it. Evaluate held-out predictions separately and do not use test results to tune the model.
+Output labels are 0 background, 1 RV, 2 MYO, and 3 LV. Inspect masks in a NIfTI viewer or continue to evaluation.
+
+## Evaluate predictions
+
+After prediction, calculate voxel-space Dice for each ED/ES volume against the matching labels. For the held-out split:
+
+```bash
+acdc evaluate \
+  --data-root /path/to/ACDC_Dataset \
+  --predictions-dir work/predictions \
+  --split testing \
+  --output-dir work/results
+```
+
+The command writes:
+
+```text
+work/results/
+├── testing_per_volume_dice.csv  # patient, phase, RV/MYO/LV Dice, foreground mean
+└── testing_summary.json         # means across all evaluated ED/ES volumes
+```
+
+Use `--split training` to evaluate masks generated for training images. Keep `labelsTs/` strictly for the final held-out evaluation; do not tune hyperparameters against these results. This evaluator does not calculate Hausdorff 95, surface distance, confidence intervals, or official challenge scores.
 
 ## Reproducible reporting
 
-- Save the exact config, `split.json`, training history, data release, package versions, hardware, and command line for each run.
+- Save the exact config, `split.json`, history, data release, software versions, hardware, and command line for each run.
 - For publication, compare with appropriate 2D/2.5D and established segmentation baselines, use patient-level cross-validation for model selection, and evaluate the held-out test set once.
-- Report per-class, per-patient, and per-phase metrics with uncertainty intervals and spacing-aware measurements. This code currently reports voxel-space validation Dice only; it does not implement spacing-aware Hausdorff 95 or a complete challenge evaluation pipeline.
+- Report per-class, per-patient, and per-phase metrics with uncertainty intervals and spacing-aware measurements. The included evaluator reports voxel-space Dice only.
 
 ## Project layout
 
 ```text
 configs/acdc.yaml       Experiment configuration
-src/acdc/io.py          Flat ACDC file discovery and NIfTI loading
+src/acdc/io.py          Flat ACDC file discovery and validation
 src/acdc/data.py        Patient split and paired-phase slice dataset
 src/acdc/model.py       PCPF-Net architecture
 src/acdc/losses.py      Dice + cross-entropy loss
-src/acdc/metrics.py     Foreground Dice calculation
+src/acdc/metrics.py     Validation Dice and prediction evaluation
 src/acdc/train.py       Training and validation loop
 src/acdc/inference.py   ED/ES NIfTI prediction
-src/acdc/cli.py         prepare, train, and predict commands
+src/acdc/cli.py         prepare, train, predict, and evaluate commands
 ```
 
 The dataset and trained checkpoints are not included in this repository.

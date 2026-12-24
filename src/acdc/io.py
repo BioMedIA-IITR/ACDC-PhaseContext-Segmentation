@@ -82,9 +82,11 @@ def robust_normalize(x: np.ndarray) -> np.ndarray:
 
 def validate_training_root(data_root: Path) -> list[dict]:
     records = discover_phase_pairs(data_root, "training", require_labels=True)
-    patients = {record["patient"] for record in records}
-    if len(patients) != len(records) // 2:
-        raise ValueError("Expected exactly one ED and one ES image per training patient")
+    validate_records(records)
+    return records
+
+
+def validate_records(records: list[dict]) -> None:
     for record in records:
         image, _ = load_volume_cached(str(record["image"]))
         paired, _ = load_volume_cached(str(record["paired_image"]))
@@ -93,4 +95,11 @@ def validate_training_root(data_root: Path) -> list[dict]:
             raise ValueError(f"{record['patient']} {record['phase']}: ED, ES, and label shapes must match and be 3D")
         if not np.isin(np.unique(label), [0, 1, 2, 3]).all():
             raise ValueError(f"{record['patient']}: expected labels in {{0,1,2,3}}")
-    return records
+
+
+def validate_dataset_root(data_root: Path) -> tuple[list[dict], list[dict]]:
+    """Validate ED/ES images and labels in both training and testing splits."""
+    train = validate_training_root(data_root)
+    test = discover_phase_pairs(data_root, "testing", require_labels=True)
+    validate_records(test)
+    return train, test
