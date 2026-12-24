@@ -9,7 +9,7 @@ import yaml
 from .io import validate_dataset_root
 from .data import load_fold_split, make_cv_splits
 from .train import train
-from .inference import predict
+from .inference import predict, predict_best_fold
 from .metrics import evaluate_predictions
 
 
@@ -24,6 +24,8 @@ def main():
     t.add_argument("--fold", type=int, help="1-based fold number; required with --split-json")
     q = sub.add_parser("predict", help="write ED/ES predictions for a split")
     q.add_argument("--data-root", type=Path, required=True); q.add_argument("--checkpoint", type=Path, required=True); q.add_argument("--split", choices=["training", "testing"], required=True); q.add_argument("--output-dir", type=Path, required=True); q.add_argument("--device", default="auto"); q.add_argument("--partition", choices=["all", "train", "validation"], default="all", help="patient subset from the checkpoint; only applies to split=training")
+    b = sub.add_parser("predict-best-fold", help="select the highest-validation-Dice fold and predict imagesTs")
+    b.add_argument("--data-root", type=Path, required=True); b.add_argument("--cv-dir", type=Path, required=True); b.add_argument("--output-dir", type=Path, required=True); b.add_argument("--device", default="auto")
     e = sub.add_parser("evaluate", help="calculate per-volume Dice against a labeled split")
     e.add_argument("--data-root", type=Path, required=True); e.add_argument("--predictions-dir", type=Path, required=True); e.add_argument("--split", choices=["training", "testing"], required=True); e.add_argument("--output-dir", type=Path, required=True); e.add_argument("--split-json", type=Path, help="optional patient-grouped CV JSON"); e.add_argument("--fold", type=int, help="1-based fold; required with --split-json and split=training")
     s = sub.add_parser("make-cv-splits", help="create pathology-stratified patient-grouped cross-validation JSON")
@@ -41,6 +43,9 @@ def main():
         train(args.data_root, args.output_dir, config, args.split_json, args.fold)
     elif args.command == "predict":
         predict(args.data_root, args.checkpoint, args.split, args.output_dir, args.device, args.partition)
+    elif args.command == "predict-best-fold":
+        result = predict_best_fold(args.data_root, args.cv_dir, args.output_dir, args.device)
+        print(json.dumps(result, indent=2))
     elif args.command == "evaluate":
         patients = None
         if args.split_json is not None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import math
 
 import nibabel as nib
 import numpy as np
@@ -58,3 +59,29 @@ def predict(data_root: Path, checkpoint: Path, split: str, output_dir: Path,
         header.set_data_dtype(np.uint8)
         destination = out_root / f"{record['patient']}_{record['phase']}_pred.nii.gz"
         nib.save(nib.Nifti1Image(predictions, reference.affine, header), str(destination))
+
+
+def select_best_fold_checkpoint(cv_dir: Path) -> tuple[Path, int, float]:
+    """Select the CV best.pt checkpoint with the highest saved validation Dice."""
+    candidates = []
+    for checkpoint in Path(cv_dir).glob("fold_*/best.pt"):
+        state = torch.load(checkpoint, map_location="cpu", weights_only=False)
+        fold = state.get("fold")
+        score = state.get("validation_dice")
+        if fold is None or score is None:
+            raise ValueError(f"{checkpoint} is missing fold or validation_dice metadata")
+        score = float(score)
+        if not math.isfinite(score):
+            raise ValueError(f"{checkpoint} has a non-finite validation_dice")
+        candidates.append((checkpoint, int(fold), score))
+    if not candidates:
+        raise FileNotFoundError(f"No fold_*/best.pt checkpoints found in {cv_dir}")
+    candidates.sort(key=lambda item: (-item[2], item[1]))
+    return candidates[0]
+
+
+def predict_best_fold(data_root: Path, cv_dir: Path, output_dir: Path, device_name="auto") -> dict:
+    checkpoint, fold, score = select_best_fold_checkpoint(cv_dir)
+    predict(data_root, checkpoint, "testing", output_dir, device_name, partition="all")
+    return {"selected_fold": fold, "validation_dice": score,
+            "checkpoint": str(checkpoint), "prediction_dir": str(Path(output_dir) / "testing")}

@@ -144,6 +144,29 @@ done
 
 Each fold gets its own `best.pt`, `history.json`, `split.json`, prediction volumes, per-volume CSV, and summary JSON. Report fold-wise scores and aggregate them across the five held-out patient groups. Keep the official `imagesTs/` and `labelsTs/` out of cross-validation and use them only for the final evaluation.
 
+## Predict the test set with the best fold
+
+After all five folds finish, select the fold whose saved `best.pt` has the highest validation foreground Dice and run that checkpoint on `imagesTs/`:
+
+```bash
+acdc predict-best-fold \
+  --data-root /path/to/ACDC_Dataset \
+  --cv-dir work/cv \
+  --output-dir work/best_fold_predictions
+```
+
+The command scans `work/cv/fold_*/best.pt`, selects by the checkpoint's saved `validation_dice`, and prints the selected fold and score. It does not inspect `labelsTs/` when choosing a fold. Predictions are written to `work/best_fold_predictions/testing/`. This uses the selected fold's model trained on that fold's training patients; it does not average folds or retrain on all training patients.
+
+Evaluate the selected model's test predictions only after selection:
+
+```bash
+acdc evaluate \
+  --data-root /path/to/ACDC_Dataset \
+  --predictions-dir work/best_fold_predictions \
+  --split testing \
+  --output-dir work/best_fold_test_metrics
+```
+
 ### Main config options
 
 Edit `configs/acdc.yaml` before a run as needed:
